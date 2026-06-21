@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+  <title>Колесо удачи</title>
+  <style>
+    body {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      background: #1e1e2f;
+      font-family: Arial, sans-serif;
+      touch-action: manipulation; /* чтобы на телефоне не было задержки */
+    }
+    canvas {
+      max-width: 95vw;
+      max-height: 70vh;
+    }
+    button {
+      margin-top: 20px;
+      padding: 15px 40px;
+      font-size: 1.5rem;
+      font-weight: bold;
+      background: #ffb347;
+      border: none;
+      border-radius: 50px;
+      color: #1e1e2f;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(255, 179, 71, 0.4);
+      transition: transform 0.1s;
+    }
+    button:active {
+      transform: scale(0.95);
+    }
+    .result {
+      margin-top: 20px;
+      font-size: 2rem;
+      color: white;
+      min-height: 3rem;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="wheelCanvas" width="400" height="400"></canvas>
+  <button id="spinButton">Крутить!</button>
+  <div class="result" id="resultDisplay"></div>
+
+  <script>
+    (function() {
+      const canvas = document.getElementById('wheelCanvas');
+      const ctx = canvas.getContext('2d');
+      const spinBtn = document.getElementById('spinButton');
+      const resultDiv = document.getElementById('resultDisplay');
+
+      // Задаём значения и относительные веса
+      const segments = [
+        { label: '100', weight: 1.0 },   // базовая вероятность
+        { label: '200', weight: 1.0 },
+        { label: '300', weight: 1.0 },
+        { label: '400', weight: 0.7 },   // на 30% ниже
+        { label: '500', weight: 0.7 }
+      ];
+
+      // Считаем углы секторов пропорционально весам
+      const totalWeight = segments.reduce((sum, s) => sum + s.weight, 0);
+      let startAngle = 0;
+      const segmentAngles = [];
+      segments.forEach(s => {
+        const angle = (s.weight / totalWeight) * Math.PI * 2;
+        segmentAngles.push({ ...s, startAngle, endAngle: startAngle + angle });
+        startAngle += angle;
+      });
+
+      // Текущий угол поворота колеса (в радианах)
+      let currentRotation = 0;
+      // Параметры анимации
+      let spinning = false;
+      let spinStartTime = null;
+      const spinDuration = 4000; // 4 секунды
+      let startRotation = 0;
+      let targetDelta = 0; // добавочный угол, чтобы достичь цели
+
+      // Функция рисования колеса с учётом поворота
+      function drawWheel(rotation) {
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height / 2;
+        const radius = canvas.width / 2 - 5;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        segmentAngles.forEach((seg, i) => {
+          const start = seg.startAngle + rotation;
+          const end = seg.endAngle + rotation;
+
+          // Цвета секторов
+          const colors = ['#FF6B6B', '#4ECDC4', '#FFD166', '#6A0572', '#1A535C'];
+          ctx.beginPath();
+          ctx.moveTo(centerX, centerY);
+          ctx.arc(centerX, centerY, radius, start, end);
+          ctx.closePath();
+          ctx.fillStyle = colors[i % colors.length];
+          ctx.fill();
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Текст внутри сектора
+          ctx.save();
+          ctx.translate(centerX, centerY);
+          ctx.rotate(start + (end - start) / 2);
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 24px Arial';
+          ctx.shadowColor = 'rgba(0,0,0,0.5)';
+          ctx.shadowBlur = 4;
+          ctx.fillText(seg.label, radius * 0.65, 8);
+          ctx.restore();
+        });
+
+        // Маленький центральный круг
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, 15, 0, 2 * Math.PI);
+        ctx.fillStyle = '#fff';
+        ctx.fill();
+        ctx.strokeStyle = '#ccc';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Указатель (неподвижный треугольник) сверху
+      function drawPointer() {
+        const centerX = canvas.width / 2;
+        const radius = canvas.width / 2 - 5;
+        const pointerY = centerX - radius - 5;
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = 'rgba(0,0,0,0.5)';
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.moveTo(centerX - 12, pointerY - 20);
+        ctx.lineTo(centerX + 12, pointerY - 20);
+        ctx.lineTo(centerX, pointerY + 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.shadowColor = 'transparent';
+      }
+
+      // Выбираем случайный сектор по весам и возвращаем его индекс и центральный угол
+      function selectRandomSegment() {
+        const rand = Math.random() * totalWeight;
+        let cumulative = 0;
+        for (let i = 0; i < segments.length; i++) {
+          cumulative += segments[i].weight;
+          if (rand < cumulative) {
+            // центральный угол сектора на колесе (до поворота)
+            const middle = (segmentAngles[i].startAngle + segmentAngles[i].endAngle) / 2;
+            return { index: i, label: segments[i].label, middleAngle: middle };
+          }
+        }
+        // fallback
+        const last = segmentAngles[segmentAngles.length - 1];
+        const middle = (last.startAngle + last.endAngle) / 2;
+        return { index: segments.length - 1, label: segments[segments.length - 1].label, middleAngle: middle };
+      }
+
+      // Запуск вращения
+      function spin() {
+        if (spinning) return;
+        spinning = true;
+        resultDiv.textContent = '';
+        spinBtn.disabled = true;
+
+        // Выбираем победителя
+        const winner = selectRandomSegment();
+
+        // Направление указателя — это верх колеса (угол -PI/2 относительно оси X).
+        // Чтобы указатель показывал на середину выигрышного сектора,
+        // нужно довернуть колесо так, чтобы winner.middleAngle + rotation ≡ -PI/2 (mod 2π)
+        const pointerAngle = -Math.PI / 2; // верх холста
+        // Находим нужный конечный поворот колеса:
+        // currentRotation + delta = targetRotation, где
+        // (winner.middleAngle + targetRotation) mod 2π = pointerAngle
+        let targetRotation = pointerAngle - winner.middleAngle;
+        // Приводим к диапазону [0, 2π)
+        targetRotation = ((targetRotation % (Math.PI*2)) + Math.PI*2) % (Math.PI*2);
+
+        // Добавим несколько полных оборотов для зрелищности (например, 5-8 оборотов)
+        const extraTurns = (5 + Math.floor(Math.random() * 4)) * Math.PI * 2; // 5-8 полных оборотов
+        // Начальный поворот currentRotation может быть любым, нужно чтобы финальный поворот = targetRotation + 2π*k.
+        // Удобно выбрать конечный поворот = targetRotation + extraTurns, а delta = конечный - currentRotation.
+        const finalRotation = targetRotation + extraTurns;
+        let delta = finalRotation - currentRotation;
+        // Нормализуем delta, чтобы он был положительным и не слишком большим
+        delta = ((delta % (Math.PI*2)) + Math.PI*2) % (Math.PI*2);
+        // Добавляем целое число полных оборотов, чтобы общее вращение было >= 5 оборотов
+        delta += extraTurns;
+
+        startRotation = currentRotation;
+        targetDelta = delta;
+        spinStartTime = performance.now();
+
+        // Сохраняем данные о победителе для отображения после остановки
+        canvas.winnerLabel = winner.label;
+
+        requestAnimationFrame(animateSpin);
+      }
+
+      function animateSpin(now) {
+        if (!spinning) return;
+
+        const elapsed = now - spinStartTime;
+        const duration = spinDuration;
+
+        let progress = Math.min(elapsed / duration, 1.0);
+        // Функция замедления (ease-out cubic)
+        const easeOut = 1 - Math.pow(1 - progress, 3);
+        const currentDelta = targetDelta * easeOut;
+        currentRotation = startRotation + currentDelta;
+
+        drawWheel(currentRotation);
+        drawPointer();
+
+        if (progress < 1.0) {
+          requestAnimationFrame(animateSpin);
+        } else {
+          // Завершение вращения
+          currentRotation = startRotation + targetDelta;
+          // Нормализуем currentRotation
+          currentRotation = ((currentRotation % (Math.PI*2)) + Math.PI*2) % (Math.PI*2);
+          drawWheel(currentRotation);
+          drawPointer();
+          spinning = false;
+          spinBtn.disabled = false;
+          resultDiv.textContent = 'Выпало: ' + (canvas.winnerLabel || '?');
+        }
+      }
+
+      // Отрисовка начального состояния
+      drawWheel(currentRotation);
+      drawPointer();
+
+      // Обработчик кнопки
+      spinBtn.addEventListener('click', spin);
+
+      // Для удобства на телефоне также разрешаем тап по колесу (кроме кнопки)
+      canvas.addEventListener('click', (e) => {
+        if (!spinning) spin();
+      });
+
+      // Адаптация размера canvas под экран
+      function resizeCanvas() {
+        const size = Math.min(window.innerWidth * 0.9, window.innerHeight * 0.6, 400);
+        canvas.width = size;
+        canvas.height = size;
+        drawWheel(currentRotation);
+        drawPointer();
+      }
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+    })();
+  </script>
+</body>
+</html>
